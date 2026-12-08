@@ -5,3 +5,4 @@ php_value max_execution_time 300
 <FilesMatch "\.(sqlite|sqlite3|db|log)$">
   Require all denied
 </FilesMatch>
+RedirectMatch 404 /\.git
