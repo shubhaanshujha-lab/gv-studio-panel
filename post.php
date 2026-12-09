@@ -23,8 +23,9 @@ function post_fb(array $v): array {
     $s = http("$api/$pid/video_reels", ['post' => ['upload_phase' => 'start', 'access_token' => $tok]]);
     if (empty($s['json']['video_id'])) throw new Exception('FB start: ' . gerr($s));
     $vid = $s['json']['video_id']; $up = $s['json']['upload_url'] ?? "https://rupload.facebook.com/video-upload/v21.0/$vid";
-    $u = http($up, ['post' => '', 'headers' => ['Authorization: OAuth ' . $tok, 'file_url: ' . video_url($v)], 'timeout' => 300]);
-    if (empty($u['json']['success'])) throw new Exception('FB upload: ' . gerr($u));
+    $path = ROOT . '/media/' . $v['file']; $size = filesize($path);
+    $u = http($up, ['post' => file_get_contents($path), 'headers' => ['Authorization: OAuth ' . $tok, 'offset: 0', 'file_size: ' . $size, 'Content-Type: application/octet-stream'], 'timeout' => 600]);
+    if (empty($u['json']['success'])) throw new Exception('FB upload: ' . gerr($u) . ' [' . $u['code'] . '] ' . mb_substr($u['body'], 0, 160));
     $f = http("$api/$pid/video_reels", ['post' => ['upload_phase' => 'finish', 'video_id' => $vid, 'video_state' => 'PUBLISHED', 'description' => $v['caption'], 'access_token' => $tok]]);
     if (empty($f['json']['success'])) throw new Exception('FB finish: ' . gerr($f));
     return ['id' => $vid, 'url' => "https://www.facebook.com/reel/$vid"];
@@ -33,9 +34,13 @@ function post_ig(array $v): array {
     $id = setting('ig_user_id'); $tok = setting('fb_page_token');
     if (!$id || !$tok) throw new Exception('Instagram ID/टोकन सेटिंग में नहीं है');
     $api = 'https://graph.facebook.com/v21.0';
-    $c = http("$api/$id/media", ['post' => ['media_type' => 'REELS', 'video_url' => video_url($v), 'caption' => $v['caption'], 'share_to_feed' => 'true', 'access_token' => $tok]]);
+    $c = http("$api/$id/media", ['post' => ['media_type' => 'REELS', 'upload_type' => 'resumable', 'caption' => $v['caption'], 'share_to_feed' => 'true', 'access_token' => $tok]]);
     if (empty($c['json']['id'])) throw new Exception('IG create: ' . gerr($c));
     $cid = $c['json']['id'];
+    $path = ROOT . '/media/' . $v['file']; $size = filesize($path);
+    $up = $c['json']['uri'] ?? "https://rupload.facebook.com/ig-api-upload/v21.0/$cid";
+    $u = http($up, ['post' => file_get_contents($path), 'headers' => ['Authorization: OAuth ' . $tok, 'offset: 0', 'file_size: ' . $size, 'Content-Type: application/octet-stream'], 'timeout' => 600]);
+    if (empty($u['json']['success'])) throw new Exception('IG upload: ' . gerr($u) . ' [' . $u['code'] . '] ' . mb_substr($u['body'], 0, 160));
     for ($i = 0; $i < 40; $i++) {
         sleep(6);
         $s = http("$api/$cid?fields=status_code,status&access_token=$tok");
