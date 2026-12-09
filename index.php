@@ -91,11 +91,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $id = (int)($_POST['id'] ?? 0); $db->prepare("UPDATE videos SET status='scheduled', sched=? WHERE id=? AND status='failed'")->execute([now(), $id]); logit('retry', "video $id"); go("?p=video&id=$id");
         case 'settings':
             require_super();
-            foreach (['fb_page_id', 'fb_page_token', 'ig_user_id', 'yt_client_id', 'yt_client_secret', 'yt_refresh_token', 'gh_repo', 'gh_token', 'public_base', 'default_targets'] as $k) {
-                if (isset($_POST[$k])) { $val = trim($_POST[$k]); if (in_array($k, ['fb_page_token', 'yt_client_secret', 'yt_refresh_token', 'gh_token']) && $val === '') continue; set_setting($k, $val); }
+            foreach (['fb_app_id', 'fb_app_secret', 'fb_page_id', 'fb_page_token', 'ig_user_id', 'yt_client_id', 'yt_client_secret', 'yt_refresh_token', 'gh_repo', 'gh_token', 'public_base', 'default_targets'] as $k) {
+                if (isset($_POST[$k])) { $val = trim($_POST[$k]); if (in_array($k, ['fb_app_secret', 'fb_page_token', 'yt_client_secret', 'yt_refresh_token', 'gh_token']) && $val === '') continue; set_setting($k, $val); }
             }
             set_setting('auto_daily', empty($_POST['auto_daily']) ? '0' : '1'); set_setting('auto_langs', implode(',', array_intersect((array)($_POST['auto_langs'] ?? ['hi', 'en']), ['hi', 'en'])));
             logit('settings', 'सेटिंग्स बदलीं'); flash(t('सेटिंग्स सहेज ली गईं')); go('?p=settings');
+        case 'fb_fetch':
+            require_super(); $tok = trim($_POST['short_token'] ?? ''); $aid = setting('fb_app_id'); $sec = setting('fb_app_secret');
+            if (!$tok || !$aid || !$sec) { flash(t('पहले सेटिंग्स में Facebook ऐप ID और ऐप सीक्रेट सहेजें, फिर टोकन चिपकाएँ'), 'err'); go('?p=fbconnect'); }
+            $r = http('https://graph.facebook.com/v21.0/oauth/access_token?' . http_build_query(['grant_type' => 'fb_exchange_token', 'client_id' => $aid, 'client_secret' => $sec, 'fb_exchange_token' => $tok]));
+            if (empty($r['json']['access_token'])) { flash(t('टोकन नहीं बदल पाया: {e}', ['e' => gerr($r)]), 'err'); go('?p=fbconnect'); }
+            $long = $r['json']['access_token'];
+            $a = http('https://graph.facebook.com/v21.0/me/accounts?' . http_build_query(['fields' => 'id,name,access_token,instagram_business_account{id,username}', 'limit' => 50, 'access_token' => $long]));
+            if (empty($a['json']['data'])) { flash(t('कोई पेज नहीं मिला: {e}', ['e' => gerr($a)]), 'err'); go('?p=fbconnect'); }
+            set_setting('fb_pages_tmp', json_encode($a['json']['data'], JSON_UNESCAPED_UNICODE)); logit('fb_fetch', 'पेजों की सूची मिली'); go('?p=fbconnect');
+        case 'fb_choose':
+            require_super(); $pages = json_decode(setting('fb_pages_tmp', '[]'), true) ?: []; $pick = $_POST['page'] ?? '';
+            foreach ($pages as $pg) if ($pg['id'] === $pick) {
+                set_setting('fb_page_id', $pg['id']); set_setting('fb_page_token', $pg['access_token']);
+                set_setting('ig_user_id', $pg['instagram_business_account']['id'] ?? '');
+                set_setting('fb_pages_tmp', ''); logit('fb_connected', $pg['name']);
+                flash(t('Facebook पेज जुड़ गया: {n}', ['n' => $pg['name']]) . (empty($pg['instagram_business_account']['id']) ? ' — ' . t('इस पेज से Instagram जुड़ा नहीं मिला') : ' + Instagram')); go('?p=settings');
+            }
+            flash(t('पेज नहीं मिला'), 'err'); go('?p=fbconnect');
         case 'user_add':
             require_super(); $n = trim($_POST['name'] ?? ''); $e = strtolower(trim($_POST['email'] ?? '')); $pw = $_POST['pass'] ?? ''; $role = ($_POST['role'] ?? '') === 'super' ? 'super' : 'admin';
             if ($n && filter_var($e, FILTER_VALIDATE_EMAIL) && strlen($pw) >= 8) {
@@ -125,6 +143,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $db->prepare('DELETE FROM sessions WHERE user_id=?')->execute([$U['id']]); logit('logout_all'); go('?p=login');
     }
     go('./');
+}
+
+
+if ($p === 'yt_go') {
+    require_super(); $cid = setting('yt_client_id'); if (!$cid || !setting('yt_client_secret')) { flash(t('पहले क्लाइंट ID और सीक्रेट सहेजें'), 'err'); go('?p=settings'); }
+    $st = bin2hex(random_bytes(8)); cookie_set('gvs_yt_state', $st, 600);
+    go('https://accounts.google.com/o/oauth2/v2/auth?' . http_build_query(['client_id' => $cid, 'redirect_uri' => base_url() . '/index.php?p=yt_cb', 'response_type' => 'code', 'scope' => 'https://www.googleapis.com/auth/youtube.upload', 'access_type' => 'offline', 'prompt' => 'consent', 'state' => $st]));
+}
+if ($p === 'yt_cb') {
+    require_super();
+    if (!empty($_GET['code']) && hash_equals($_COOKIE['gvs_yt_state'] ?? 'x', $_GET['state'] ?? 'y')) {
+        $r = http('https://oauth2.googleapis.com/token', ['post' => ['code' => $_GET['code'], 'client_id' => setting('yt_client_id'), 'client_secret' => setting('yt_client_secret'), 'redirect_uri' => base_url() . '/index.php?p=yt_cb', 'grant_type' => 'authorization_code']]);
+        if (!empty($r['json']['refresh_token'])) { set_setting('yt_refresh_token', $r['json']['refresh_token']); logit('yt_connected'); flash(t('YouTube जुड़ गया')); go('?p=settings'); }
+        flash(t('YouTube नहीं जुड़ा: {e}', ['e' => gerr($r)]), 'err'); go('?p=settings');
+    }
+    flash(t('YouTube जोड़ना रद्द/विफल रहा'), 'err'); go('?p=settings');
 }
 
 // ---------- GitHub वर्कर तुरंत चलाना ----------
@@ -237,15 +271,29 @@ if ($p === 'account') {
     echo '<form method="post" class="card"><input type="hidden" name="_c" value="' . csrf() . '"><input type="hidden" name="do" value="logout_all"><button class="btn ghost">' . t('सभी उपकरणों से लॉगआउट') . '</button></form>';
 }
 
+
+if ($p === 'fbconnect') {
+    require_super(); $pages = json_decode(setting('fb_pages_tmp', '[]'), true) ?: [];
+    echo '<h1>📘 ' . t('Facebook + Instagram जोड़ें') . '</h1>';
+    if ($pages) {
+        echo '<form method="post" class="card"><input type="hidden" name="_c" value="' . csrf() . '"><input type="hidden" name="do" value="fb_choose"><b>' . t('कौन सा पेज जोड़ना है?') . '</b><div class="chk">';
+        foreach ($pages as $pg) echo '<label><input type="radio" name="page" value="' . h($pg['id']) . '" required> ' . h($pg['name']) . (!empty($pg['instagram_business_account']['username']) ? ' · 📷 @' . h($pg['instagram_business_account']['username']) : ' · <small class="muted">' . t('Instagram जुड़ा नहीं') . '</small>') . '</label>';
+        echo '</div><button class="btn">' . t('इसे जोड़ो') . '</button></form>';
+    } else {
+        echo '<ol class="card"><li>' . t('सेटिंग्स में Facebook ऐप ID और ऐप सीक्रेट सहेजें (ऐप: developers.facebook.com → ऐप → Settings → Basic)।') . '</li><li>' . t('Graph API Explorer में उसी ऐप से "Generate Access Token" दबाकर टोकन कॉपी करें।') . '</li><li>' . t('नीचे चिपकाइए। पैनल ख़ुद लंबी अवधि वाला पेज-टोकन बना लेगा।') . '</li></ol>';
+        echo '<form method="post" class="card"><input type="hidden" name="_c" value="' . csrf() . '"><input type="hidden" name="do" value="fb_fetch"><label>' . t('Explorer से कॉपी किया टोकन') . '<textarea name="short_token" rows="3" autocomplete="off" required></textarea></label><button class="btn">' . t('पेजों की सूची लाओ') . '</button></form>';
+    }
+}
+
 if ($p === 'settings') {
     require_super(); $mask = fn($k) => setting($k) ? '••••••••' . substr(setting($k), -4) : '';
     echo '<h1>' . t('सेटिंग्स') . '</h1><form method="post" class="card"><input type="hidden" name="_c" value="' . csrf() . '"><input type="hidden" name="do" value="settings">';
     echo '<h2>⚙️ ' . t('वर्कर (GitHub)') . '</h2><label>' . t('वर्कर कुंजी (GitHub Secret WORKER_KEY में यही डालें)') . '<input readonly value="' . h(worker_key()) . '" onclick="this.select()"></label><label>' . t('पैनल का पता (GitHub Secret PANEL_URL में)') . '<input readonly value="' . h(base_url()) . '" onclick="this.select()"></label>';
     echo '<label>' . t('GitHub रेपो (जैसे: उपयोगकर्ता/रेपो-नाम)') . '<input name="gh_repo" value="' . h(setting('gh_repo')) . '" placeholder="username/gv-studio-worker"></label><label>' . t('GitHub टोकन — वैकल्पिक, "तुरंत बनाओ" के लिए') . '<input name="gh_token" type="password" placeholder="' . h($mask('gh_token')) . '" autocomplete="off"></label>';
     echo '<label>' . t('सार्वजनिक पता (वीडियो लिंक के लिए; ख़ाली छोड़ें तो अपने-आप)') . '<input name="public_base" value="' . h(setting('public_base')) . '"></label>';
-    echo '<h2>📘 Facebook + 📷 Instagram</h2><label>' . t('Facebook पेज ID') . '<input name="fb_page_id" value="' . h(setting('fb_page_id')) . '"></label><label>' . t('पेज एक्सेस टोकन (लंबी अवधि वाला)') . '<input name="fb_page_token" type="password" placeholder="' . h($mask('fb_page_token')) . '" autocomplete="off"></label><label>' . t('Instagram बिज़नेस अकाउंट ID') . '<input name="ig_user_id" value="' . h(setting('ig_user_id')) . '"></label>';
-    echo '<h2>▶️ YouTube</h2><label>' . t('क्लाइंट ID') . '<input name="yt_client_id" value="' . h(setting('yt_client_id')) . '"></label><label>' . t('क्लाइंट सीक्रेट') . '<input name="yt_client_secret" type="password" placeholder="' . h($mask('yt_client_secret')) . '" autocomplete="off"></label><label>' . t('रिफ़्रेश टोकन') . '<input name="yt_refresh_token" type="password" placeholder="' . h($mask('yt_refresh_token')) . '" autocomplete="off"></label>';
-    echo '<h2>🤖 ' . t('रोज़ का ऑटो-ड्राफ़्ट') . '</h2><div class="chk"><label><input type="checkbox" name="auto_daily" value="1"' . (setting('auto_daily') === '1' ? ' checked' : '') . '> ' . t('हर दिन अगला प्रोडक्ट वीडियो अपने-आप ड्राफ़्ट में बनाओ (पोस्ट आपकी मंज़ूरी के बाद ही)') . '</label>';
+    echo '<h2>📘 Facebook + 📷 Instagram</h2><label>' . t('Facebook ऐप ID') . '<input name="fb_app_id" value="' . h(setting('fb_app_id')) . '"></label><label>' . t('Facebook ऐप सीक्रेट') . '<input name="fb_app_secret" type="password" placeholder="' . h($mask('fb_app_secret')) . '" autocomplete="off"></label><a class="btn ghost" href="?p=fbconnect">🔗 ' . t('Facebook जोड़ें (आसान तरीक़ा)') . '</a><label>' . t('Facebook पेज ID') . '<input name="fb_page_id" value="' . h(setting('fb_page_id')) . '"></label><label>' . t('पेज एक्सेस टोकन (लंबी अवधि वाला)') . '<input name="fb_page_token" type="password" placeholder="' . h($mask('fb_page_token')) . '" autocomplete="off"></label><label>' . t('Instagram बिज़नेस अकाउंट ID') . '<input name="ig_user_id" value="' . h(setting('ig_user_id')) . '"></label>';
+    echo '<h2>▶️ YouTube</h2><p class="muted small">' . t('Redirect URI (Google में यही डालें):') . ' <code>' . h(base_url()) . '/index.php?p=yt_cb</code></p><label>' . t('क्लाइंट ID') . '<input name="yt_client_id" value="' . h(setting('yt_client_id')) . '"></label><label>' . t('क्लाइंट सीक्रेट') . '<input name="yt_client_secret" type="password" placeholder="' . h($mask('yt_client_secret')) . '" autocomplete="off"></label><label>' . t('रिफ़्रेश टोकन') . '<input name="yt_refresh_token" type="password" placeholder="' . h($mask('yt_refresh_token')) . '" autocomplete="off"></label>';
+    echo '<a class="btn ghost" href="?p=yt_go">🔗 ' . t('YouTube जोड़ें (Google से अनुमति)') . '</a>'; echo '<h2>🤖 ' . t('रोज़ का ऑटो-ड्राफ़्ट') . '</h2><div class="chk"><label><input type="checkbox" name="auto_daily" value="1"' . (setting('auto_daily') === '1' ? ' checked' : '') . '> ' . t('हर दिन अगला प्रोडक्ट वीडियो अपने-आप ड्राफ़्ट में बनाओ (पोस्ट आपकी मंज़ूरी के बाद ही)') . '</label>';
     $al = explode(',', setting('auto_langs', 'hi,en')); foreach (['hi' => 'हिंदी', 'en' => 'English'] as $k => $l) echo '<label><input type="checkbox" name="auto_langs[]" value="' . $k . '"' . (in_array($k, $al) ? ' checked' : '') . '> ' . $l . '</label>'; echo '</div>';
     echo '<button class="btn big">💾 ' . t('सहेजें') . '</button><p class="muted small">' . t('टोकन और सीक्रेट सिर्फ़ इसी सर्वर के डेटाबेस में रहते हैं; यहाँ पूरे नहीं दिखाए जाते। ख़ाली छोड़ने पर पुराना मान बना रहता है।') . '</p></form>';
 }
