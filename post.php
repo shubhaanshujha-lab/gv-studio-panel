@@ -30,32 +30,58 @@ function post_fb(array $v): array {
     if (empty($f['json']['success'])) throw new Exception('FB finish: ' . gerr($f));
     return ['id' => $vid, 'url' => "https://www.facebook.com/reel/$vid"];
 }
+/** Instagram कंटेनर के प्रोसेस होने तक रुकता है। लौटाता है ['ok' => true] या ['ok' => false, 'err' => '...']। */
+function ig_wait(string $api, string $cid, string $tok, int $max = 120): array {
+    @set_time_limit($max + 120);
+    sleep(8);
+    for ($t = 8; $t <= $max; $t += 5) {
+        $s = http("$api/$cid?fields=status_code,status&access_token=$tok");
+        $sc = $s['json']['status_code'] ?? '';
+        if ($sc === 'FINISHED') return ['ok' => true];
+        if ($sc === 'ERROR' || $sc === 'EXPIRED') return ['ok' => false, 'err' => (string)($s['json']['status'] ?? $sc)];
+        sleep(5);
+    }
+    return ['ok' => false, 'err' => 'प्रोसेस होने में बहुत देर'];
+}
+/** तैयार कंटेनर पब्लिश करता है; "अभी तैयार नहीं" आए तो थोड़ा रुककर दोबारा। */
+function ig_publish(string $api, string $id, string $cid, string $tok): string {
+    for ($i = 0; $i < 3; $i++) {
+        $p = http("$api/$id/media_publish", ['post' => ['creation_id' => $cid, 'access_token' => $tok]]);
+        if (!empty($p['json']['id'])) return (string)$p['json']['id'];
+        $sub = (int)($p['json']['error']['error_subcode'] ?? 0);
+        if ($sub !== 2207027 && $i > 0) break;
+        sleep(10);
+    }
+    throw new Exception('IG publish: ' . gerr($p));
+}
 function post_ig(array $v): array {
     $id = setting('ig_user_id'); $tok = setting('fb_page_token');
     if (!$id || !$tok) throw new Exception('Instagram ID/टोकन सेटिंग में नहीं है');
     $api = 'https://graph.facebook.com/v21.0';
+    $path = ROOT . '/media/' . $v['file']; $size = filesize($path); $errs = [];
+
+    // तरीका 1: फ़ाइल सीधे Instagram पर भेजना (resumable upload)
     $c = http("$api/$id/media", ['post' => ['media_type' => 'REELS', 'upload_type' => 'resumable', 'caption' => $v['caption'], 'share_to_feed' => 'true', 'access_token' => $tok]]);
-    if (empty($c['json']['id'])) throw new Exception('IG create: ' . gerr($c));
-    $cid = $c['json']['id'];
-    $path = ROOT . '/media/' . $v['file']; $size = filesize($path);
-    $up = $c['json']['uri'] ?? "https://rupload.facebook.com/ig-api-upload/v21.0/$cid";
-    $u = http($up, ['post' => file_get_contents($path), 'headers' => ['Authorization: OAuth ' . $tok, 'offset: 0', 'file_size: ' . $size, 'Content-Type: application/octet-stream'], 'timeout' => 600]);
-    if (empty($u['json']['success'])) {
-        // फ़ाइल सीधे न जाए तो Instagram को वीडियो का सार्वजनिक लिंक दें, वह ख़ुद ले लेगा
-        $c2 = http("$api/$id/media", ['post' => ['media_type' => 'REELS', 'video_url' => video_url($v), 'caption' => $v['caption'], 'share_to_feed' => 'true', 'access_token' => $tok]]);
-        if (empty($c2['json']['id'])) throw new Exception('IG upload: ' . gerr($u) . ' [' . $u['code'] . '] | IG link: ' . gerr($c2));
-        $cid = $c2['json']['id'];
-    }
-    for ($i = 0; $i < 40; $i++) {
-        sleep(6);
-        $s = http("$api/$cid?fields=status_code,status&access_token=$tok");
-        $sc = $s['json']['status_code'] ?? '';
-        if ($sc === 'FINISHED') break;
-        if ($sc === 'ERROR' || $sc === 'EXPIRED') throw new Exception('IG processing: ' . ($s['json']['status'] ?? $sc));
-    }
-    $p = http("$api/$id/media_publish", ['post' => ['creation_id' => $cid, 'access_token' => $tok]]);
-    if (empty($p['json']['id'])) throw new Exception('IG publish: ' . gerr($p));
-    return ['id' => $p['json']['id']];
+    if (!empty($c['json']['id'])) {
+        $cid = $c['json']['id'];
+        $up = $c['json']['uri'] ?? "https://rupload.facebook.com/ig-api-upload/v21.0/$cid";
+        $u = http($up, ['post' => file_get_contents($path), 'headers' => ['Authorization: OAuth ' . $tok, 'offset: 0', 'file_size: ' . $size, 'Content-Type: application/octet-stream'], 'timeout' => 600]);
+        if (!empty($u['json']['success'])) {
+            $w = ig_wait($api, $cid, $tok);
+            if ($w['ok']) return ['id' => ig_publish($api, $id, $cid, $tok)];
+            $errs[] = 'सीधा अपलोड: ' . $w['err'];
+        } else $errs[] = 'सीधा अपलोड: ' . gerr($u) . ' [' . $u['code'] . ']';
+    } else $errs[] = 'IG create: ' . gerr($c);
+
+    // तरीका 2: नया कंटेनर, Instagram ख़ुद वीडियो का सार्वजनिक लिंक लेगा (2207076 जैसी प्रोसेसिंग गड़बड़ी पर अक्सर यही चल जाता है)
+    $c2 = http("$api/$id/media", ['post' => ['media_type' => 'REELS', 'video_url' => video_url($v), 'caption' => $v['caption'], 'share_to_feed' => 'true', 'access_token' => $tok]]);
+    if (!empty($c2['json']['id'])) {
+        $w = ig_wait($api, $c2['json']['id'], $tok);
+        if ($w['ok']) return ['id' => ig_publish($api, $id, $c2['json']['id'], $tok)];
+        $errs[] = 'लिंक से: ' . $w['err'];
+    } else $errs[] = 'लिंक से: ' . gerr($c2);
+
+    throw new Exception('IG processing: ' . implode(' | ', $errs) . ' — यह अक्सर Instagram की तरफ़ की अस्थायी गड़बड़ी होती है, कुछ देर बाद "फिर से कोशिश" दबाएँ।');
 }
 function yt_token(): string {
     $cid = setting('yt_client_id'); $sec = setting('yt_client_secret'); $rt = setting('yt_refresh_token');
