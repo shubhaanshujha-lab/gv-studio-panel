@@ -40,7 +40,12 @@ function post_ig(array $v): array {
     $path = ROOT . '/media/' . $v['file']; $size = filesize($path);
     $up = $c['json']['uri'] ?? "https://rupload.facebook.com/ig-api-upload/v21.0/$cid";
     $u = http($up, ['post' => file_get_contents($path), 'headers' => ['Authorization: OAuth ' . $tok, 'offset: 0', 'file_size: ' . $size, 'Content-Type: application/octet-stream'], 'timeout' => 600]);
-    if (empty($u['json']['success'])) throw new Exception('IG upload: ' . gerr($u) . ' [' . $u['code'] . '] ' . mb_substr($u['body'], 0, 160));
+    if (empty($u['json']['success'])) {
+        // फ़ाइल सीधे न जाए तो Instagram को वीडियो का सार्वजनिक लिंक दें, वह ख़ुद ले लेगा
+        $c2 = http("$api/$id/media", ['post' => ['media_type' => 'REELS', 'video_url' => video_url($v), 'caption' => $v['caption'], 'share_to_feed' => 'true', 'access_token' => $tok]]);
+        if (empty($c2['json']['id'])) throw new Exception('IG upload: ' . gerr($u) . ' [' . $u['code'] . '] | IG link: ' . gerr($c2));
+        $cid = $c2['json']['id'];
+    }
     for ($i = 0; $i < 40; $i++) {
         sleep(6);
         $s = http("$api/$cid?fields=status_code,status&access_token=$tok");

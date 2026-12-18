@@ -57,11 +57,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $prod = $_POST['product'] ?? ''; $langs = array_intersect((array)($_POST['langs'] ?? []), ['hi', 'en']); $n = 0;
             if (!$langs) { flash(t('कम से कम एक भाषा चुनें'), 'err'); go('?p=new'); }
             $fields = null;
-            if ($prod === 'custom') { $fields = json_encode(array_map('trim', array_intersect_key($_POST, array_flip(['name', 'pain', 'solution', 'f1', 'f2', 'f3', 'cta', 'tag', 'footer', 'line1', 'line2', 'caption']))), JSON_UNESCAPED_UNICODE); }
+            if ($prod === 'custom' || strpos($prod, 'explainer') === 0) { $fields = json_encode(array_map('trim', array_intersect_key($_POST, array_flip(['name', 'pain', 'solution', 'f1', 'f2', 'f3', 'cta', 'tag', 'footer', 'line1', 'line2', 'caption']))), JSON_UNESCAPED_UNICODE); }
             elseif (!isset(product_list()[$prod])) { flash(t('प्रोडक्ट चुनें'), 'err'); go('?p=new'); }
             foreach ($langs as $l) {
                 $db->prepare('INSERT INTO jobs(product,fields,lang,voice,voice_kind,caption,status,user_id,created) VALUES(?,?,?,?,?,?,?,?,?)')
-                   ->execute([$prod, $fields, $l, empty($_POST['voice']) ? 0 : 1, ($_POST['voice_kind'] ?? 'f') === 'm' ? 'm' : 'f', $prod === 'custom' ? ($_POST['caption'] ?? '') : '', 'queued', $U['id'], now()]); $n++;
+                   ->execute([$prod, $fields, $l, empty($_POST['voice']) ? 0 : 1, ($_POST['voice_kind'] ?? 'f') === 'm' ? 'm' : 'f', ($prod === 'custom' || strpos($prod, 'explainer') === 0) ? ($_POST['caption'] ?? '') : '', 'queued', $U['id'], now()]); $n++;
             }
             logit('job_new', "$prod × $n"); $ok = trigger_worker();
             flash($ok ? t('वीडियो बनना शुरू — 5-10 मिनट में ड्राफ़्ट में दिखेगा') : t('कतार में लग गया — अगले 15 मिनट में बनना शुरू होगा')); go('./');
@@ -218,10 +218,10 @@ if ($p === 'home') {
 if ($p === 'new') {
     $pl = product_list(); $L = lang() === 'hi' ? 0 : 1;
     echo '<h1>' . t('नया वीडियो') . '</h1><form method="post" class="card"><input type="hidden" name="_c" value="' . csrf() . '"><input type="hidden" name="do" value="new_job">';
-    echo '<label>' . t('किस प्रोडक्ट का वीडियो?') . '<select name="product" id="prod" onchange="document.getElementById(\'cust\').style.display=this.value==\'custom\'?\'block\':\'none\'">'; foreach ($pl as $k => $n) echo '<option value="' . $k . '">' . h($n[$L]) . '</option>'; echo '<option value="custom">✏️ ' . t('अपना विषय / ऑफ़र') . '</option></select></label>';
+    echo '<label>' . t('किस प्रोडक्ट का वीडियो?') . '<select name="product" id="prod" onchange="document.getElementById(\'cust\').style.display=(this.value==\'custom\'||this.value.indexOf(\'explainer\')==0)?\'block\':\'none\';document.getElementById(\'exhint\').style.display=this.value.indexOf(\'explainer\')==0?\'block\':\'none\'">'; foreach ($pl as $k => $n) echo '<option value="' . $k . '">' . h($n[$L]) . '</option>'; echo '<option value="explainer_myth">❌✅ ' . t('मिथक बनाम सच (फ़्लैट 2D)') . '</option><option value="explainer_3">3️⃣ ' . t('3 बातें (फ़्लैट 2D)') . '</option><option value="custom">✏️ ' . t('अपना विषय / ऑफ़र') . '</option><option value="explainer">📚 ' . t('एक्सप्लेनर (फ़्लैट 2D) — कोई भी टॉपिक') . '</option></select></label>';
     echo '<div class="chk"><b>' . t('भाषा') . '</b><label><input type="checkbox" name="langs[]" value="hi" checked> हिंदी</label><label><input type="checkbox" name="langs[]" value="en" checked> English</label></div>';
     echo '<div class="chk"><label><input type="checkbox" name="voice" value="1" checked> 🔊 ' . t('आवाज़ (वॉइस-ओवर) जोड़ें') . '</label><label><input type="radio" name="voice_kind" value="f" checked> ' . t('महिला आवाज़') . '</label><label><input type="radio" name="voice_kind" value="m"> ' . t('पुरुष आवाज़') . '</label></div>';
-    echo '<div id="cust" style="display:none"><p class="muted small">' . t('एक भाषा चुनकर उसी भाषा में लिखिए। हर कार्ड "शीर्षक|छोटी लाइन" रूप में।') . '</p>';
+    echo '<div id="cust" style="display:none"><p id="exhint" class="small" style="display:none;background:#eef6ff;padding:8px;border-radius:8px">📚 ' . t('एक्सप्लेनर: नाम = टॉपिक का शीर्षक · समस्या = शुरुआती सवाल · ख़ूबी 1-3 = मुख्य बातें (शीर्षक|विवरण) · समाधान = निष्कर्ष · बटन का शब्द = अंतिम पंक्ति। 9:16 रील, Global Vision ब्रांडिंग के साथ। «मिथक बनाम सच» में हर ख़ूबी को «मिथक|सच» लिखिए; «3 बातें» में तीनों ख़ूबियाँ नंबर 1, 2, 3 के साथ दिखेंगी।') . '</p><p class="muted small">' . t('एक भाषा चुनकर उसी भाषा में लिखिए। हर कार्ड "शीर्षक|छोटी लाइन" रूप में।') . '</p>';
     foreach ([['name', 'प्रोडक्ट/ऑफ़र का नाम'], ['pain', 'समस्या (पहली लाइन)'], ['solution', 'समाधान (दूसरी लाइन)'], ['f1', 'ख़ूबी 1 (शीर्षक|विवरण)'], ['f2', 'ख़ूबी 2 (शीर्षक|विवरण)'], ['f3', 'ख़ूबी 3 (शीर्षक|विवरण)'], ['cta', 'बटन का शब्द (जैसे: अभी कॉल करें)'], ['line1', 'अंतिम स्क्रीन लाइन 1'], ['line2', 'अंतिम स्क्रीन लाइन 2']] as [$k, $lb]) echo '<label>' . t($lb) . '<input name="' . $k . '"></label>';
     echo '<label>' . t('कैप्शन (हैशटैग सहित)') . '<textarea name="caption" rows="4"></textarea></label></div>';
     echo '<button class="btn big">🎬 ' . t('वीडियो बनाओ') . '</button><p class="muted small">' . t('बनने में लगभग 5-10 मिनट। तैयार होने पर यह "ड्राफ़्ट" में आएगा — आप देखकर मंज़ूर करेंगे।') . '</p></form>';
