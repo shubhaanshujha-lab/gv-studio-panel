@@ -70,7 +70,7 @@ function post_yt(array $v): array {
     if (empty($u['json']['id'])) throw new Exception('YT upload: ' . gerr($u));
     // थंबनेल (चैनल सत्यापित न हो तो चुपचाप छोड़ दें)
     $tp = ROOT . '/media/' . $v['thumb'];
-    if (file_exists($tp)) http('https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=' . $u['json']['id'], ['post' => file_get_contents($tp), 'headers' => ["Authorization: Bearer $at", 'Content-Type: image/jpeg']]);
+    if ($v['thumb'] && is_file($tp)) http('https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=' . $u['json']['id'], ['post' => file_get_contents($tp), 'headers' => ["Authorization: Bearer $at", 'Content-Type: image/' . (strtolower(pathinfo($tp, PATHINFO_EXTENSION)) === 'png' ? 'png' : 'jpeg')]]);
     return ['id' => $u['json']['id'], 'url' => 'https://youtube.com/shorts/' . $u['json']['id']];
 }
 

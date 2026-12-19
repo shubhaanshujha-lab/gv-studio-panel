@@ -65,6 +65,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             logit('job_new', "$prod × $n"); $ok = trigger_worker();
             flash($ok ? t('वीडियो बनना शुरू — 5-10 मिनट में ड्राफ़्ट में दिखेगा') : t('कतार में लग गया — अगले 15 मिनट में बनना शुरू होगा')); go('./');
+        case 'upload_video':
+            $f = $_FILES['video'] ?? null; $ttl = trim($_POST['title'] ?? '');
+            if (!$f || $f['error'] !== UPLOAD_ERR_OK) { flash($f && in_array($f['error'], [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE]) ? t('फ़ाइल बहुत बड़ी है (अधिकतम 128 MB)') : t('वीडियो फ़ाइल चुनें'), 'err'); go('?p=upload'); }
+            $ext = strtolower(pathinfo($f['name'], PATHINFO_EXTENSION));
+            if (!in_array($ext, ['mp4', 'mov', 'm4v'])) { flash(t('सिर्फ़ MP4 / MOV वीडियो चलेगा'), 'err'); go('?p=upload'); }
+            $name = 'up_' . date('Ymd_His') . '_' . bin2hex(random_bytes(3)); $file = "$name.$ext"; $thumb = '';
+            if (!is_dir(ROOT . '/media')) @mkdir(ROOT . '/media', 0755, true);
+            if (!move_uploaded_file($f['tmp_name'], ROOT . "/media/$file")) { flash(t('फ़ाइल सहेज नहीं पाए, फिर कोशिश करें'), 'err'); go('?p=upload'); }
+            $t = $_FILES['thumb'] ?? null;
+            if ($t && $t['error'] === UPLOAD_ERR_OK && in_array(strtolower(pathinfo($t['name'], PATHINFO_EXTENSION)), ['jpg', 'jpeg', 'png']) && $t['size'] < 2000000) { $thumb = "$name." . (strtolower(pathinfo($t['name'], PATHINFO_EXTENSION)) === 'png' ? 'png' : 'jpg'); move_uploaded_file($t['tmp_name'], ROOT . "/media/$thumb"); }
+            $lg = ($_POST['lang'] ?? 'hi') === 'en' ? 'en' : 'hi'; $tg = implode(',', array_intersect((array)($_POST['targets'] ?? ['fb', 'ig', 'yt']), ['fb', 'ig', 'yt']));
+            if ($ttl === '') $ttl = pathinfo($f['name'], PATHINFO_FILENAME);
+            $db->prepare("INSERT INTO videos(job_id,product,title,lang,file,thumb,caption,duration,voice,status,created,user_id,targets) VALUES(NULL,'upload',?,?,?,?,?,0,1,'draft',?,?,?)")
+               ->execute([$ttl, $lg, $file, $thumb, trim($_POST['caption'] ?? ''), now(), $U['id'], $tg ?: 'fb,ig,yt']);
+            $nid = (int)$db->lastInsertId(); logit('video_upload', "video $nid ($ttl)"); flash(t('वीडियो अपलोड हो गया — नीचे देखकर मंज़ूर करें')); go('?p=video&id=' . $nid);
         case 'save_video': case 'approve': case 'post_now': case 'unschedule': case 'delete_video':
             $id = (int)($_POST['id'] ?? 0); $q = $db->prepare('SELECT * FROM videos WHERE id=?'); $q->execute([$id]); $v = $q->fetch(); if (!$v) go('./');
             if ($do === 'delete_video') {
@@ -194,10 +209,10 @@ function status_badge(string $s): string {
 }
 function vcard(array $v): string {
     $th = $v['thumb'] ? 'media/' . h($v['thumb']) : 'assets/icon-192.png';
-    return '<a class="vc" href="?p=video&id=' . $v['id'] . '"><img src="' . $th . '" alt="" loading="lazy"><div><b>' . h($v['title'] ?: $v['product']) . '</b><small>' . ($v['lang'] === 'hi' ? 'हिंदी' : 'English') . ' · ' . ($v['voice'] ? '🔊' : '🔇') . ' · ' . round($v['duration']) . 's</small>' . status_badge($v['status']) . ($v['sched'] && $v['status'] === 'scheduled' ? '<small>⏰ ' . dt($v['sched']) . '</small>' : '') . '</div></a>';
+    return '<a class="vc" href="?p=video&id=' . $v['id'] . '"><img src="' . $th . '" alt="" loading="lazy"><div><b>' . h($v['title'] ?: $v['product']) . '</b><small>' . ($v['lang'] === 'hi' ? 'हिंदी' : 'English') . ' · ' . ($v['product'] === 'upload' ? '📤' : ($v['voice'] ? '🔊' : '🔇') . ' · ' . round($v['duration']) . 's') . '</small>' . status_badge($v['status']) . ($v['sched'] && $v['status'] === 'scheduled' ? '<small>⏰ ' . dt($v['sched']) . '</small>' : '') . '</div></a>';
 }
 
-$titles = ['home' => 'होम', 'new' => 'नया वीडियो', 'list' => 'वीडियो', 'video' => 'वीडियो', 'settings' => 'सेटिंग्स', 'users' => 'यूज़र्स', 'log' => 'एक्टिविटी लॉग', 'account' => 'मेरा खाता', 'more' => 'और', 'help' => 'मदद'];
+$titles = ['home' => 'होम', 'new' => 'नया वीडियो', 'upload' => 'अपना वीडियो अपलोड', 'list' => 'वीडियो', 'video' => 'वीडियो', 'settings' => 'सेटिंग्स', 'users' => 'यूज़र्स', 'log' => 'एक्टिविटी लॉग', 'account' => 'मेरा खाता', 'more' => 'और', 'help' => 'मदद'];
 layout_head(t($titles[$p] ?? 'होम'));
 
 if ($p === 'home') {
@@ -205,7 +220,7 @@ if ($p === 'home') {
     $jobs = $db->query("SELECT * FROM jobs WHERE status IN ('queued','running','failed') ORDER BY id DESC LIMIT 6")->fetchAll();
     echo '<h1>' . t('नमस्ते, {n}', ['n' => h($U['name'])]) . '</h1>';
     echo '<div class="stats"><div><b>' . $c("status='draft'") . '</b>' . t('ड्राफ़्ट (मंज़ूरी बाकी)') . '</div><div><b>' . $c("status='scheduled'") . '</b>' . t('शेड्यूल्ड') . '</div><div><b>' . $c("status='posted'") . '</b>' . t('पोस्ट हुए') . '</div><div><b>' . $c("status='failed'") . '</b>' . t('विफल') . '</div></div>';
-    echo '<a class="btn big" href="?p=new">➕ ' . t('नया वीडियो बनाएँ') . '</a>';
+    echo '<a class="btn big" href="?p=new">➕ ' . t('नया वीडियो बनाएँ') . '</a><a class="btn ghost big" href="?p=upload">📤 ' . t('अपना बना वीडियो अपलोड करें') . '</a>';
     if ($jobs) { echo '<h2>' . t('बन रहे / अटके काम') . '</h2><div class="list">'; foreach ($jobs as $j) { $nm = product_list()[$j['product']][lang() === 'hi' ? 0 : 1] ?? ($j['product'] === 'custom' ? t('अपना विषय') : $j['product']); echo '<div class="row"><span>' . h($nm) . ' · ' . ($j['lang'] === 'hi' ? 'हिंदी' : 'English') . '</span>' . status_badge($j['status']) . ($j['err'] ? '<small class="err">' . h($j['err']) . '</small>' : '') . '</div>'; } echo '</div>'; }
     $dr = $db->query("SELECT * FROM videos WHERE status IN ('draft','failed') ORDER BY id DESC LIMIT 6")->fetchAll();
     echo '<h2>' . t('आपकी मंज़ूरी का इंतज़ार') . '</h2>';
@@ -225,6 +240,17 @@ if ($p === 'new') {
     foreach ([['name', 'प्रोडक्ट/ऑफ़र का नाम'], ['pain', 'समस्या (पहली लाइन)'], ['solution', 'समाधान (दूसरी लाइन)'], ['f1', 'ख़ूबी 1 (शीर्षक|विवरण)'], ['f2', 'ख़ूबी 2 (शीर्षक|विवरण)'], ['f3', 'ख़ूबी 3 (शीर्षक|विवरण)'], ['cta', 'बटन का शब्द (जैसे: अभी कॉल करें)'], ['line1', 'अंतिम स्क्रीन लाइन 1'], ['line2', 'अंतिम स्क्रीन लाइन 2']] as [$k, $lb]) echo '<label>' . t($lb) . '<input name="' . $k . '"></label>';
     echo '<label>' . t('कैप्शन (हैशटैग सहित)') . '<textarea name="caption" rows="4"></textarea></label></div>';
     echo '<button class="btn big">🎬 ' . t('वीडियो बनाओ') . '</button><p class="muted small">' . t('बनने में लगभग 5-10 मिनट। तैयार होने पर यह "ड्राफ़्ट" में आएगा — आप देखकर मंज़ूर करेंगे।') . '</p></form>';
+}
+
+if ($p === 'upload') {
+    echo '<h1>' . t('अपना वीडियो अपलोड') . '</h1><form method="post" enctype="multipart/form-data" class="card"><input type="hidden" name="_c" value="' . csrf() . '"><input type="hidden" name="do" value="upload_video">';
+    echo '<label>' . t('वीडियो फ़ाइल (MP4 / MOV, अधिकतम 128 MB)') . '<input type="file" name="video" accept="video/mp4,video/quicktime,.mp4,.mov,.m4v" required></label>';
+    echo '<label>' . t('शीर्षक') . '<input name="title" maxlength="90"></label>';
+    echo '<label>' . t('कैप्शन (हैशटैग सहित)') . '<textarea name="caption" rows="5"></textarea></label>';
+    echo '<label>' . t('थंबनेल (वैकल्पिक, JPG/PNG)') . '<input type="file" name="thumb" accept="image/jpeg,image/png"></label>';
+    echo '<div class="chk"><b>' . t('भाषा') . '</b><label><input type="radio" name="lang" value="hi" checked> हिंदी</label><label><input type="radio" name="lang" value="en"> English</label></div>';
+    echo '<div class="chk"><b>' . t('कहाँ पोस्ट करें') . '</b>'; foreach (['fb' => '📘 Facebook', 'ig' => '📷 Instagram', 'yt' => '▶️ YouTube Shorts'] as $k => $l) echo '<label><input type="checkbox" name="targets[]" value="' . $k . '" checked> ' . $l . '</label>'; echo '</div>';
+    echo '<button class="btn big">📤 ' . t('अपलोड करो') . '</button><p class="muted small">' . t('सबसे अच्छा: खड़ा (9:16) वीडियो, 90 सेकंड से कम। अपलोड के बाद यह "ड्राफ़्ट" में आएगा — आप देखकर ही मंज़ूर/शेड्यूल करेंगे।') . '</p></form>';
 }
 
 if ($p === 'list') {
