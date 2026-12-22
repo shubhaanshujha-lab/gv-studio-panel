@@ -107,3 +107,7 @@ function product_list(): array {
         'bulk_sms' => ['बल्क एसएमएस/व्हाट्सऐप', 'Bulk SMS and WhatsApp'], 'social_tool' => ['सोशल मीडिया स्टूडियो', 'Social Media Studio'],
     ];
 }
+// फ़्लैट 2D एक्सप्लेनर (किसी भी विषय पर; वर्कर flat2d.py बनाता है) — अपने-आप बनने वाली रोज़ की सूची में शामिल नहीं
+function explainer_list(): array {
+    return ['explainer' => ['🎨 फ़्लैट 2D एक्सप्लेनर (कोई भी विषय)', '🎨 Flat 2D explainer (any topic)']];
+}

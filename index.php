@@ -58,10 +58,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!$langs) { flash(t('कम से कम एक भाषा चुनें'), 'err'); go('?p=new'); }
             $fields = null;
             if ($prod === 'custom') { $fields = json_encode(array_map('trim', array_intersect_key($_POST, array_flip(['name', 'pain', 'solution', 'f1', 'f2', 'f3', 'cta', 'tag', 'footer', 'line1', 'line2', 'caption']))), JSON_UNESCAPED_UNICODE); }
+            elseif (isset(explainer_list()[$prod])) {
+                $tp = trim($_POST['topic'] ?? '');
+                if ($tp === '' && trim($_POST['x1'] ?? '') === '') { flash(t('एक्सप्लेनर के लिए विषय लिखें'), 'err'); go('?p=new'); }
+                $fields = json_encode(['topic' => mb_substr($tp, 0, 600), 'name' => trim($_POST['xname'] ?? ''), 'f1' => trim($_POST['x1'] ?? ''), 'f2' => trim($_POST['x2'] ?? ''), 'f3' => trim($_POST['x3'] ?? ''), 'cta' => trim($_POST['xcta'] ?? '')], JSON_UNESCAPED_UNICODE);
+            }
             elseif (!isset(product_list()[$prod])) { flash(t('प्रोडक्ट चुनें'), 'err'); go('?p=new'); }
             foreach ($langs as $l) {
                 $db->prepare('INSERT INTO jobs(product,fields,lang,voice,voice_kind,caption,status,user_id,created) VALUES(?,?,?,?,?,?,?,?,?)')
-                   ->execute([$prod, $fields, $l, empty($_POST['voice']) ? 0 : 1, ($_POST['voice_kind'] ?? 'f') === 'm' ? 'm' : 'f', $prod === 'custom' ? ($_POST['caption'] ?? '') : '', 'queued', $U['id'], now()]); $n++;
+                   ->execute([$prod, $fields, $l, empty($_POST['voice']) ? 0 : 1, ($_POST['voice_kind'] ?? 'f') === 'm' ? 'm' : 'f', $prod === 'custom' ? ($_POST['caption'] ?? '') : (isset(explainer_list()[$prod]) ? trim($_POST['xcap'] ?? '') : ''), 'queued', $U['id'], now()]); $n++;
             }
             logit('job_new', "$prod × $n"); $ok = trigger_worker();
             flash($ok ? t('वीडियो बनना शुरू — 5-10 मिनट में ड्राफ़्ट में दिखेगा') : t('कतार में लग गया — अगले 15 मिनट में बनना शुरू होगा')); go('./');
@@ -221,7 +226,7 @@ if ($p === 'home') {
     echo '<h1>' . t('नमस्ते, {n}', ['n' => h($U['name'])]) . '</h1>';
     echo '<div class="stats"><div><b>' . $c("status='draft'") . '</b>' . t('ड्राफ़्ट (मंज़ूरी बाकी)') . '</div><div><b>' . $c("status='scheduled'") . '</b>' . t('शेड्यूल्ड') . '</div><div><b>' . $c("status='posted'") . '</b>' . t('पोस्ट हुए') . '</div><div><b>' . $c("status='failed'") . '</b>' . t('विफल') . '</div></div>';
     echo '<a class="btn big" href="?p=new">➕ ' . t('नया वीडियो बनाएँ') . '</a><a class="btn ghost big" href="?p=upload">📤 ' . t('अपना बना वीडियो अपलोड करें') . '</a>';
-    if ($jobs) { echo '<h2>' . t('बन रहे / अटके काम') . '</h2><div class="list">'; foreach ($jobs as $j) { $nm = product_list()[$j['product']][lang() === 'hi' ? 0 : 1] ?? ($j['product'] === 'custom' ? t('अपना विषय') : $j['product']); echo '<div class="row"><span>' . h($nm) . ' · ' . ($j['lang'] === 'hi' ? 'हिंदी' : 'English') . '</span>' . status_badge($j['status']) . ($j['err'] ? '<small class="err">' . h($j['err']) . '</small>' : '') . '</div>'; } echo '</div>'; }
+    if ($jobs) { echo '<h2>' . t('बन रहे / अटके काम') . '</h2><div class="list">'; foreach ($jobs as $j) { $nm = (product_list() + explainer_list())[$j['product']][lang() === 'hi' ? 0 : 1] ?? ($j['product'] === 'custom' ? t('अपना विषय') : $j['product']); echo '<div class="row"><span>' . h($nm) . ' · ' . ($j['lang'] === 'hi' ? 'हिंदी' : 'English') . '</span>' . status_badge($j['status']) . ($j['err'] ? '<small class="err">' . h($j['err']) . '</small>' : '') . '</div>'; } echo '</div>'; }
     $dr = $db->query("SELECT * FROM videos WHERE status IN ('draft','failed') ORDER BY id DESC LIMIT 6")->fetchAll();
     echo '<h2>' . t('आपकी मंज़ूरी का इंतज़ार') . '</h2>';
     if (!$dr) echo '<p class="muted">' . t('अभी कोई ड्राफ़्ट नहीं। "नया वीडियो बनाएँ" दबाइए।') . '</p>'; foreach ($dr as $v) echo vcard($v);
@@ -233,12 +238,17 @@ if ($p === 'home') {
 if ($p === 'new') {
     $pl = product_list(); $L = lang() === 'hi' ? 0 : 1;
     echo '<h1>' . t('नया वीडियो') . '</h1><form method="post" class="card"><input type="hidden" name="_c" value="' . csrf() . '"><input type="hidden" name="do" value="new_job">';
-    echo '<label>' . t('किस प्रोडक्ट का वीडियो?') . '<select name="product" id="prod" onchange="document.getElementById(\'cust\').style.display=this.value==\'custom\'?\'block\':\'none\'">'; foreach ($pl as $k => $n) echo '<option value="' . $k . '">' . h($n[$L]) . '</option>'; echo '<option value="custom">✏️ ' . t('अपना विषय / ऑफ़र') . '</option></select></label>';
+    echo '<label>' . t('किस प्रोडक्ट का वीडियो?') . '<select name="product" id="prod" onchange="document.getElementById(\'cust\').style.display=this.value==\'custom\'?\'block\':\'none\';document.getElementById(\'expl\').style.display=this.value.indexOf(\'explainer\')===0?\'block\':\'none\'">'; foreach ($pl as $k => $n) echo '<option value="' . $k . '">' . h($n[$L]) . '</option>'; echo '<option value="custom">✏️ ' . t('अपना विषय / ऑफ़र') . '</option>'; foreach (explainer_list() as $k => $n) echo '<option value="' . $k . '">' . h($n[$L]) . '</option>'; echo '</select></label>';
     echo '<div class="chk"><b>' . t('भाषा') . '</b><label><input type="checkbox" name="langs[]" value="hi" checked> हिंदी</label><label><input type="checkbox" name="langs[]" value="en" checked> English</label></div>';
     echo '<div class="chk"><label><input type="checkbox" name="voice" value="1" checked> 🔊 ' . t('आवाज़ (वॉइस-ओवर) जोड़ें') . '</label><label><input type="radio" name="voice_kind" value="f" checked> ' . t('महिला आवाज़') . '</label><label><input type="radio" name="voice_kind" value="m"> ' . t('पुरुष आवाज़') . '</label></div>';
     echo '<div id="cust" style="display:none"><p class="muted small">' . t('एक भाषा चुनकर उसी भाषा में लिखिए। हर कार्ड "शीर्षक|छोटी लाइन" रूप में।') . '</p>';
     foreach ([['name', 'प्रोडक्ट/ऑफ़र का नाम'], ['pain', 'समस्या (पहली लाइन)'], ['solution', 'समाधान (दूसरी लाइन)'], ['f1', 'ख़ूबी 1 (शीर्षक|विवरण)'], ['f2', 'ख़ूबी 2 (शीर्षक|विवरण)'], ['f3', 'ख़ूबी 3 (शीर्षक|विवरण)'], ['cta', 'बटन का शब्द (जैसे: अभी कॉल करें)'], ['line1', 'अंतिम स्क्रीन लाइन 1'], ['line2', 'अंतिम स्क्रीन लाइन 2']] as [$k, $lb]) echo '<label>' . t($lb) . '<input name="' . $k . '"></label>';
     echo '<label>' . t('कैप्शन (हैशटैग सहित)') . '<textarea name="caption" rows="4"></textarea></label></div>';
+    echo '<div id="expl" style="display:none"><p class="muted small">' . t('विषय लिखिए — दृश्य, आवाज़ और हर पंक्ति से मेल खाते चित्र अपने-आप बनेंगे (30-60 सेकंड, 9:16)। चुनी गई हर भाषा में अलग वीडियो बनेगी।') . '</p>';
+    echo '<label>' . t('विषय (जैसे: ई-श्रम कार्ड क्या है और कैसे बनता है)') . '<textarea name="topic" rows="3" maxlength="600"></textarea></label>';
+    echo '<details><summary class="small">' . t('अपनी बातें खुद लिखनी हों (वैकल्पिक)') . '</summary>';
+    foreach ([['xname', 'शीर्षक'], ['x1', 'बात 1 (शीर्षक|विवरण)'], ['x2', 'बात 2 (शीर्षक|विवरण)'], ['x3', 'बात 3 (शीर्षक|विवरण)'], ['xcta', 'आख़िरी लाइन (जैसे: और जानकारी के लिए फ़ॉलो करें)']] as [$k, $lb]) echo '<label>' . t($lb) . '<input name="' . $k . '"></label>';
+    echo '</details><label>' . t('कैप्शन (हैशटैग सहित, वैकल्पिक)') . '<textarea name="xcap" rows="3"></textarea></label></div>';
     echo '<button class="btn big">🎬 ' . t('वीडियो बनाओ') . '</button><p class="muted small">' . t('बनने में लगभग 5-10 मिनट। तैयार होने पर यह "ड्राफ़्ट" में आएगा — आप देखकर मंज़ूर करेंगे।') . '</p></form>';
 }
 
