@@ -109,5 +109,7 @@ function product_list(): array {
 }
 // फ़्लैट 2D एक्सप्लेनर (किसी भी विषय पर; वर्कर flat2d.py बनाता है) — अपने-आप बनने वाली रोज़ की सूची में शामिल नहीं
 function explainer_list(): array {
-    return ['explainer' => ['🎨 फ़्लैट 2D एक्सप्लेनर (कोई भी विषय)', '🎨 Flat 2D explainer (any topic)']];
+    return ['explainer' => ['🎨 फ़्लैट 2D एक्सप्लेनर (कोई भी विषय)', '🎨 Flat 2D explainer (any topic)'],
+            'explainer_3d' => ['🧸 3D-लुक एक्सप्लेनर (कोई भी विषय)', '🧸 3D-look explainer (any topic)'],
+            'explainer_real' => ['🎬 असली जैसा एक्सप्लेनर (कोई भी विषय)', '🎬 Realistic explainer (any topic)']];
 }
