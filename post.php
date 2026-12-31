@@ -13,7 +13,7 @@ function http(string $url, array $o = []): array {
     $hd = substr((string)$r, 0, $hs); $body = substr((string)$r, $hs);
     return ['code' => $code, 'head' => $hd, 'body' => $body, 'json' => json_decode($body, true), 'err' => $err];
 }
-function video_url(array $v): string { return rtrim(setting('public_base', base_url()), '/') . '/media/' . $v['file']; }
+function video_url(array $v): string { return rtrim(setting('public_base') ?: base_url(), '/') . '/media/' . $v['file']; }
 function gerr(array $r): string { $j = $r['json'] ?? []; return $j['error']['message'] ?? $j['error_description'] ?? ($r['err'] ?: mb_substr($r['body'], 0, 200)); }
 
 function post_fb(array $v): array {
