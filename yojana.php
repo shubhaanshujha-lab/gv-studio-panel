@@ -48,12 +48,14 @@ function gemini_draft(string $text, string $pdf, string &$err): ?array {
     if ($key === '') { $err = L('Gemini कुंजी सहेजी नहीं है — फ़ॉर्म हाथ से भरें', 'No Gemini key saved — fill the form by hand'); return null; }
     $parts = [['text' => PROMPT . ($text !== '' ? "\n\n<source>\n$text\n</source>" : '')]];
     if ($pdf !== '') $parts[] = ['inline_data' => ['mime_type' => 'application/pdf', 'data' => base64_encode($pdf)]];
-    foreach (['gemini-2.5-flash', 'gemini-2.0-flash'] as $m) {
+    $first = '';
+    foreach (['gemini-3.8-flash', 'gemini-3.5-flash-lite'] as $m) {   // दोनों की मुफ़्त सीमा है
         $r = http("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent", ['headers' => ["x-goog-api-key: $key", 'Content-Type: application/json'],
-            'post' => json_encode(['contents' => [['parts' => $parts]], 'generationConfig' => ['temperature' => 0, 'responseMimeType' => 'application/json']])]);
+            'post' => json_encode(['contents' => [['parts' => $parts]], 'generationConfig' => ['responseMimeType' => 'application/json']])]);
         $d = json_decode($r['json']['candidates'][0]['content']['parts'][0]['text'] ?? '', true);
         if (is_array($d)) return $d;
-        $err = L('AI से मसौदा नहीं बना: ', 'AI draft failed: ') . gerr($r);
+        $first = $first ?: gerr($r);
+        $err = L('AI से मसौदा नहीं बना: ', 'AI draft failed: ') . $first;
     }
     return null;
 }
